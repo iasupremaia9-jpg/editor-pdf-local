@@ -1,0 +1,305 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Editor de PDF</title>
+<style>
+*{box-sizing:border-box} body{margin:0;background:#eef1f4;color:#162738;font:16px system-ui,sans-serif}
+header{background:#122c3e;color:white;padding:20px max(20px,calc((100vw - 1040px)/2));display:flex;gap:16px;align-items:center;flex-wrap:wrap}
+h1{font-size:22px;margin:0 auto 0 0} button,a{font:inherit;border:0;border-radius:8px;padding:9px 13px;cursor:pointer}
+.primary{background:#00695e;color:white;text-decoration:none} header button{background:white;color:#122c3e}
+main{max-width:860px;margin:auto;padding:18px} nav{display:flex;gap:10px;align-items:center;justify-content:center;flex-wrap:wrap}
+#status{text-align:center;min-height:24px;overflow-wrap:anywhere} .sheet{position:relative;margin:auto;width:fit-content;max-width:100%;box-shadow:0 4px 22px #142e4026}
+img{display:block;max-width:100%;height:auto} .region{position:absolute;padding:0;border-radius:2px;background:transparent}
+.region:hover,.region:focus-visible{background:#18a99738;outline:2px solid #00695e}
+dialog{border:0;border-radius:14px;width:min(490px,calc(100vw - 32px));padding:24px;color:inherit}
+dialog::backdrop{background:#10273399} dialog form{display:grid;gap:14px} h2{margin:0}
+input[type=text]{width:100%;font:inherit;padding:10px;border:1px solid #708090;border-radius:6px}
+.actions{display:flex;gap:8px;justify-content:end} button:disabled{opacity:.45;cursor:default} [hidden]{display:none!important}
+#findDialog{width:min(680px,calc(100vw - 32px));max-height:90vh}
+#matches{max-height:38vh;overflow:auto;display:grid;gap:8px}
+.match{display:flex;gap:10px;align-items:flex-start;background:#eef1f4;padding:10px;border-radius:8px;overflow-wrap:anywhere}
+.match input{margin-top:4px}.match small{display:block}.match mark{background:#f7dfa0}
+#ocrDialog{width:min(680px,calc(100vw - 32px));max-height:90vh}
+#ocrText{max-height:38vh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;background:#eef1f4;padding:12px;border-radius:8px;margin:0}
+#ocrText mark{background:#f7dfa0}
+</style>
+<header><h1>Editor de PDF</h1><button id="open">Abrir PDF</button><input id="file" type="file" accept=".pdf,application/pdf" hidden><a id="download" class="primary" href="/download" hidden>Baixar cópia</a></header>
+<main>
+<nav id="nav" hidden>
+<button id="back" aria-label="Página anterior">←</button><span id="position"></span><button id="next" aria-label="Próxima página">→</button>
+<button id="undo">Desfazer última edição</button>
+<button id="findOpen">Pesquisar e substituir</button>
+<button id="ocrOpen">Reconhecer texto (OCR)</button>
+</nav>
+<p id="status" role="status">Abra um PDF com texto selecionável para começar.</p>
+<p id="signature" role="status" hidden>Este PDF contém campos de assinatura digital. Editar e baixar uma cópia pode invalidar assinaturas existentes. O arquivo original é preservado.</p>
+<div class="sheet" id="sheet" hidden><img id="preview" alt="Prévia da página do PDF"></div>
+</main>
+<dialog id="dialog"><form id="form">
+<h2>Editar trecho</h2><label for="replacement">Texto da página</label><input id="replacement" type="text" autocomplete="off">
+<small>Para apagar o trecho, deixe o campo em branco.</small>
+<div id="error" role="alert"></div>
+<div class="actions"><button type="button" id="cancel">Cancelar</button><button class="primary" id="apply">Aplicar</button></div>
+</form></dialog>
+<dialog id="findDialog"><form id="findForm">
+<h2>Pesquisar e substituir</h2>
+<label for="term">Pesquisar no PDF</label><input id="term" type="text" required maxlength="300">
+<label for="newText">Substituir por</label><input id="newText" type="text" autocomplete="off">
+<button id="find" type="submit">Pesquisar</button>
+<div id="findStatus" role="status"></div>
+<div id="findError" role="alert"></div>
+<label id="selectLine" hidden><input id="selectAll" type="checkbox"> Selecionar todas</label>
+<div id="matches"></div>
+<div class="actions"><button type="button" id="findClose">Fechar</button><button id="replaceAll" type="button" class="primary" disabled>Aplicar seleção</button></div>
+</form></dialog>
+<dialog id="ocrDialog"><form id="ocrForm">
+<h2 id="ocrTitle">Reconhecer texto</h2>
+<label for="ocrLanguage">Idioma da página</label>
+<select id="ocrLanguage"><option value="por">Português</option><option value="eng">Inglês</option><option value="por+eng">Português e inglês</option></select>
+<button type="submit" id="ocrRun">Reconhecer página</button>
+<div id="ocrStatus" role="status"></div>
+<div id="ocrResults" hidden>
+<label for="ocrQuery">Pesquisar no texto reconhecido</label>
+<input id="ocrQuery" type="text" autocomplete="off">
+<div id="ocrCount" role="status"></div>
+<div id="ocrText" tabindex="0" aria-label="Texto reconhecido"></div>
+</div>
+<div class="actions"><button type="button" id="ocrClose">Fechar</button><button type="button" id="ocrCopy" class="primary" disabled>Copiar texto</button></div>
+</form></dialog>
+<script>
+const $ = id => document.getElementById(id)
+let page = 0, selected = 0, busy = false
+let searchResult = null
+let recognizedText = ''
+async function request(path, options) {
+  const response = await fetch(path, options)
+  const data = await response.json()
+  if (!response.ok) throw new Error(data.error || 'Falha ao processar o PDF.')
+  return data
+}
+async function show(number, message = '') {
+  const data = await request('/page?n=' + number)
+  page = number
+  $('sheet').querySelectorAll('button').forEach(button => button.remove())
+  $('preview').src = 'data:image/png;base64,' + data.image
+  data.regions.forEach(([value, x, y, width, height], index) => {
+    const button = document.createElement('button')
+    button.className = 'region'
+    button.title = value
+    button.setAttribute('aria-label', 'Editar ' + value)
+    Object.assign(button.style, {left: x*100+'%', top: y*100+'%', width: width*100+'%', height: height*100+'%'})
+    button.onclick = () => {
+      if (busy) return
+      selected = index
+      $('replacement').value = value
+      $('error').textContent = ''
+      $('dialog').showModal()
+      $('replacement').select()
+    }
+    $('sheet').append(button)
+  })
+  $('position').textContent = 'Página ' + (number + 1) + ' de ' + data.count
+  $('back').disabled = number === 0
+  $('next').disabled = number + 1 === data.count
+  $('undo').disabled = !data.undo
+  $('signature').hidden = !data.signatureFields
+  for (const id of ['sheet', 'nav', 'download']) $(id).hidden = false
+  const hint = data.regions.length ? 'Clique no texto da página para editar.' : 'Nenhum trecho editável. Use Reconhecer texto (OCR) para ler uma página escaneada.'
+  $('status').textContent = [data.name, message || hint].join(' · ')
+}
+async function run(task, errorTarget = 'status') {
+  if (busy) return
+  busy = true
+  $('apply').disabled = true
+  try { await task() }
+  catch (error) { $(errorTarget).textContent = error.message }
+  finally { busy = false; $('apply').disabled = false }
+}
+$('open').onclick = () => { if (!busy) $('file').click() }
+$('file').onchange = () => run(async () => {
+  const file = $('file').files[0]
+  $('file').value = ''
+  if (!file) return
+  if (file.size > 100 * 1024 * 1024) throw new Error('O limite por arquivo é de 100 MB.')
+  $('status').textContent = 'Abrindo PDF…'
+  await request('/open', {method: 'POST', body: file, headers: {'X-Filename': '?name=' + encodeURIComponent(file.name)}})
+  await show(0)
+})
+$('back').onclick = () => run(() => show(page - 1))
+$('next').onclick = () => run(() => show(page + 1))
+$('undo').onclick = () => run(async () => {
+  await request('/undo', {method: 'POST', body: ''})
+  await show(page, 'Última edição desfeita.')
+})
+$('cancel').onclick = () => { if (!busy) $('dialog').close() }
+$('dialog').oncancel = event => { if (busy) event.preventDefault() }
+$('form').onsubmit = event => {
+  event.preventDefault()
+  run(async () => {
+    $('error').textContent = ''
+    await request('/edit', {method: 'POST', body: JSON.stringify({page, index: selected, text: $('replacement').value})})
+    await show(page, 'Trecho atualizado na prévia. Baixe a cópia para salvar.')
+    $('dialog').close()
+  }, 'error')
+}
+function updateMatches() {
+  const selection = [...$('matches').querySelectorAll('input')].filter(input => input.checked)
+  const bySpan = new Map()
+  for (const input of selection) {
+    const hit = searchResult.matches[input.value]
+    const key = hit.page + '/' + hit.index
+    if (!bySpan.has(key)) bySpan.set(key, [])
+    bySpan.get(key).push(hit)
+  }
+  $('matches').querySelectorAll('.match').forEach((row, index) => {
+    const hit = searchResult.matches[index]
+    const characters = Array.from(hit.text)
+    const changes = bySpan.get(hit.page + '/' + hit.index) || []
+    for (const change of [...changes].reverse()) {
+      characters.splice(change.start, change.end - change.start, $('newText').value)
+    }
+    row.querySelector('.after').textContent = changes.length ? 'Depois: ' + (characters.join('') || '(trecho apagado)') : ''
+  })
+  const total = searchResult?.matches.length || 0
+  $('selectAll').checked = total > 0 && selection.length === total
+  $('selectAll').indeterminate = selection.length > 0 && selection.length < total
+  $('replaceAll').disabled = !selection.length
+  $('findStatus').textContent = total ? selection.length + ' de ' + total + ' selecionadas.' : 'Nenhuma ocorrência encontrada.'
+}
+function clearMatches() {
+  searchResult = null
+  $('matches').replaceChildren()
+  $('findStatus').textContent = ''
+  $('findError').textContent = ''
+  $('selectLine').hidden = true
+  $('replaceAll').disabled = true
+}
+$('findOpen').onclick = () => {
+  if (busy) return
+  clearMatches()
+  $('findDialog').showModal()
+  $('term').focus()
+}
+$('findClose').onclick = () => { if (!busy) $('findDialog').close() }
+$('findDialog').oncancel = event => { if (busy) event.preventDefault() }
+$('term').oninput = clearMatches
+$('newText').oninput = () => { if (searchResult) updateMatches() }
+$('selectAll').onchange = () => {
+  $('matches').querySelectorAll('input').forEach(input => { input.checked = $('selectAll').checked })
+  updateMatches()
+}
+$('findForm').onsubmit = event => {
+  event.preventDefault()
+  run(async () => {
+    clearMatches()
+    const term = $('term').value
+    $('term').readOnly = true
+    try {
+      const data = await request('/search', {method: 'POST', body: JSON.stringify({term})})
+      searchResult = {...data, term}
+      data.matches.forEach((hit, index) => {
+        const row = document.createElement('label')
+        row.className = 'match'
+        const input = document.createElement('input')
+        input.type = 'checkbox'
+        input.value = index
+        input.checked = true
+        input.onchange = updateMatches
+        const content = document.createElement('span')
+        const heading = document.createElement('small')
+        heading.textContent = 'Página ' + (hit.page + 1)
+        const before = document.createElement('span')
+        const characters = Array.from(hit.text)
+        const highlight = document.createElement('mark')
+        highlight.textContent = characters.slice(hit.start, hit.end).join('')
+        before.append(characters.slice(0, hit.start).join(''), highlight, characters.slice(hit.end).join(''))
+        const after = document.createElement('small')
+        after.className = 'after'
+        content.append(heading, before, after)
+        row.append(input, content)
+        $('matches').append(row)
+      })
+      $('selectLine').hidden = !data.matches.length
+      updateMatches()
+    } finally {
+      $('term').readOnly = false
+    }
+  }, 'findError')
+}
+$('replaceAll').onclick = () => run(async () => {
+  $('findError').textContent = ''
+  const selected = [...$('matches').querySelectorAll('input:checked')].map(input => Number(input.value))
+  const {term, version} = searchResult
+  await request('/replace', {method: 'POST', body: JSON.stringify({term, version, selected, replacement: $('newText').value})})
+  await show(page, 'Seleção aplicada. Baixe a cópia para salvar.')
+  $('findDialog').close()
+}, 'findError')
+function showOcrText() {
+  const query = $('ocrQuery').value.trim()
+  const output = $('ocrText')
+  output.replaceChildren()
+  $('ocrCount').textContent = ''
+  if (!query) {
+    output.textContent = recognizedText
+    return
+  }
+  const escaped = Array.from(query, char => '^$\\.*+?()[]{}|'.includes(char) ? '\\' + char : char).join('')
+  let end = 0, count = 0
+  for (const match of recognizedText.matchAll(new RegExp(escaped, 'giu'))) {
+    const mark = document.createElement('mark')
+    mark.textContent = match[0]
+    output.append(recognizedText.slice(end, match.index), mark)
+    end = match.index + match[0].length
+    count++
+  }
+  output.append(recognizedText.slice(end))
+  $('ocrCount').textContent = count === 1 ? '1 ocorrência' : count + ' ocorrências'
+  output.querySelector('mark')?.scrollIntoView({block: 'nearest'})
+}
+$('ocrOpen').onclick = () => {
+  if (busy) return
+  recognizedText = ''
+  $('ocrTitle').textContent = 'Reconhecer texto da página ' + (page + 1)
+  $('ocrStatus').textContent = 'O texto reconhecido fica disponível para pesquisa e cópia.'
+  $('ocrResults').hidden = true
+  $('ocrCopy').disabled = true
+  $('ocrQuery').value = ''
+  $('ocrDialog').showModal()
+}
+$('ocrClose').onclick = () => { if (!busy) $('ocrDialog').close() }
+$('ocrDialog').oncancel = event => { if (busy) event.preventDefault() }
+$('ocrQuery').oninput = showOcrText
+$('ocrForm').onsubmit = event => {
+  event.preventDefault()
+  run(async () => {
+    $('ocrRun').disabled = true
+    $('ocrCopy').disabled = true
+    $('ocrResults').hidden = true
+    $('ocrStatus').textContent = 'Reconhecendo texto…'
+    try {
+      const data = await request('/ocr', {method: 'POST', body: JSON.stringify({page, language: $('ocrLanguage').value})})
+      recognizedText = data.text
+      $('ocrStatus').textContent = recognizedText ? 'Revise o texto reconhecido antes de copiar.' : 'Nenhum texto reconhecido nesta página.'
+      $('ocrResults').hidden = !recognizedText
+      $('ocrCopy').disabled = !recognizedText
+      showOcrText()
+    } finally {
+      $('ocrRun').disabled = false
+    }
+  }, 'ocrStatus')
+}
+$('ocrCopy').onclick = async () => {
+  try {
+    await navigator.clipboard.writeText(recognizedText)
+    $('ocrStatus').textContent = 'Texto copiado.'
+  } catch {
+    const range = document.createRange()
+    range.selectNodeContents($('ocrText'))
+    window.getSelection().removeAllRanges()
+    window.getSelection().addRange(range)
+    $('ocrStatus').textContent = 'Texto selecionado. Pressione Ctrl+C para copiar.'
+  }
+}
+</script>
+</html>

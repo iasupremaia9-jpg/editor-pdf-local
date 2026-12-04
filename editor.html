@@ -24,7 +24,7 @@ input[type=text]{width:100%;font:inherit;padding:10px;border:1px solid #708090;b
 #ocrText{max-height:38vh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;background:#eef1f4;padding:12px;border-radius:8px;margin:0}
 #ocrText mark{background:#f7dfa0}
 </style>
-<header><h1>Editor de PDF</h1><button id="open">Abrir PDF</button><input id="file" type="file" accept=".pdf,application/pdf" hidden><a id="download" class="primary" href="/download" hidden>Baixar cópia</a></header>
+<header><h1>Editor de PDF</h1><button id="open">Abrir PDF</button><input id="file" type="file" accept=".pdf,application/pdf" hidden><a id="download" class="primary" href="/download" hidden>Baixar cópia</a><button id="updateOpen" hidden>Verificar atualizações</button></header>
 <main>
 <nav id="nav" hidden>
 <button id="back" aria-label="Página anterior">←</button><span id="position"></span><button id="next" aria-label="Próxima página">→</button>
@@ -38,6 +38,7 @@ input[type=text]{width:100%;font:inherit;padding:10px;border:1px solid #708090;b
 </main>
 <dialog id="dialog"><form id="form">
 <h2>Editar trecho</h2><label for="replacement">Texto da página</label><input id="replacement" type="text" autocomplete="off">
+<small id="originalFont"></small>
 <small>Para apagar o trecho, deixe o campo em branco.</small>
 <div id="error" role="alert"></div>
 <div class="actions"><button type="button" id="cancel">Cancelar</button><button class="primary" id="apply">Aplicar</button></div>
@@ -67,6 +68,12 @@ input[type=text]{width:100%;font:inherit;padding:10px;border:1px solid #708090;b
 </div>
 <div class="actions"><button type="button" id="ocrClose">Fechar</button><button type="button" id="ocrCopy" class="primary" disabled>Copiar texto</button></div>
 </form></dialog>
+<dialog id="updateDialog">
+<h2>Atualizações do editor</h2>
+<p id="updateStatus" role="status"></p>
+<p id="updateReminder" hidden>Salve suas alterações antes de atualizar. O editor vai fechar e abrir novamente.</p>
+<div class="actions"><button id="updateClose">Fechar</button><button id="updateApply" class="primary" hidden>Atualizar e reiniciar</button></div>
+</dialog>
 <script>
 const $ = id => document.getElementById(id)
 let page = 0, selected = 0, busy = false
@@ -83,7 +90,7 @@ async function show(number, message = '') {
   page = number
   $('sheet').querySelectorAll('button').forEach(button => button.remove())
   $('preview').src = 'data:image/png;base64,' + data.image
-  data.regions.forEach(([value, x, y, width, height], index) => {
+  data.regions.forEach(([value, x, y, width, height, font, size], index) => {
     const button = document.createElement('button')
     button.className = 'region'
     button.title = value
@@ -93,6 +100,7 @@ async function show(number, message = '') {
       if (busy) return
       selected = index
       $('replacement').value = value
+      $('originalFont').textContent = font + ' · ' + Number(size.toFixed(2)).toLocaleString('pt-BR') + ' pt'
       $('error').textContent = ''
       $('dialog').showModal()
       $('replacement').select()
@@ -301,5 +309,31 @@ $('ocrCopy').onclick = async () => {
     $('ocrStatus').textContent = 'Texto selecionado. Pressione Ctrl+C para copiar.'
   }
 }
+window.addEventListener('pywebviewready', () => {
+  $('updateOpen').hidden = typeof window.pywebview?.api.check_update !== 'function'
+})
+$('updateOpen').onclick = () => run(async () => {
+  $('updateApply').hidden = true
+  $('updateReminder').hidden = true
+  $('updateStatus').textContent = 'Consultando versões no GitHub…'
+  $('updateDialog').showModal()
+  const {version, error} = await window.pywebview.api.check_update()
+  if (error) throw new Error(error)
+  $('updateStatus').textContent = version ? 'Versão ' + version + ' disponível.' : 'Você já tem a versão atual.'
+  $('updateApply').hidden = !version
+  $('updateReminder').hidden = !version
+}, 'updateStatus')
+$('updateClose').onclick = () => { if (!busy) $('updateDialog').close() }
+$('updateDialog').oncancel = event => { if (busy) event.preventDefault() }
+$('updateApply').onclick = () => run(async () => {
+  $('updateApply').disabled = true
+  $('updateStatus').textContent = 'Baixando e verificando a atualização…'
+  try {
+    const result = await window.pywebview.api.apply_update()
+    if (result.error) throw new Error(result.error)
+  } finally {
+    $('updateApply').disabled = false
+  }
+}, 'updateStatus')
 </script>
 </html>

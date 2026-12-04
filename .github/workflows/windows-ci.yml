@@ -1,0 +1,44 @@
+name: Testar editor no Windows
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '**.py'
+      - '**.html'
+      - '**.ps1'
+      - 'requirements*.txt'
+      - '.github/workflows/windows-ci.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - '**.py'
+      - '**.html'
+      - '**.ps1'
+      - 'requirements*.txt'
+      - '.github/workflows/windows-ci.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Empacotar o aplicativo
+        shell: pwsh
+        run: |
+          python -m venv .venv
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ./empacotar-desktop.ps1
+      - name: Testar edição, exportação e reinício após atualização
+        shell: pwsh
+        run: ./testes/testar-editor-windows.ps1

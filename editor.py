@@ -4,6 +4,7 @@ from collections import defaultdict
 from hashlib import sha256
 from io import BytesIO
 import re
+from secrets import token_urlsafe
 from pathlib import Path
 import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -100,6 +101,22 @@ def original_font(page, name, value):
     raise ValueError(f'Não foi possível reutilizar a fonte original ({name}).')
 
 
+def available_width(page, items, index, box):
+    right = page.cropbox.width - 8
+    for other_index, span in enumerate(items):
+        other = pdf.Rect(span['bbox'])
+        if other_index != index and other.x1 > box.x1 and other.y0 < box.y1 and other.y1 > box.y0:
+            right = min(right, other.x0 - 2)
+    for _, coordinates in page.get_bboxlog():
+        other = pdf.Rect(coordinates)
+        if other.x0 >= box.x1 - 0.25 and other.y0 < box.y1 and other.y1 > box.y0:
+            right = min(right, other.x0 - 2)
+    for other in [a.rect for a in page.annots()] + [w.rect for w in page.widgets()]:
+        if other.x1 > box.x1 and other.y0 < box.y1 and other.y1 > box.y0:
+            right = min(right, other.x0 - 2)
+    return max(box.width, right - box.x0)
+
+
 def replace_span(page, items, index, value, removals, insertions):
     span = items[index]
     if value == span['text']:
@@ -123,8 +140,9 @@ def replace_span(page, items, index, value, removals, insertions):
             except UnicodeEncodeError as error:
                 raise ValueError(f'O texto contém caracteres incompatíveis com {standard} neste PDF.') from error
         size = span['size']
-        if font.text_length(value, fontsize=size) > box.width + 0.25:
-            raise ValueError('O novo texto não cabe no trecho com o tamanho original da fonte.')
+        width = font.text_length(value, fontsize=size)
+        if width > box.width + 0.25 and width > available_width(page, items, index, box):
+            raise ValueError('O novo texto não cabe no espaço livre desta linha com o tamanho original da fonte.')
         insertions.append((span['origin'], value, size, font, standard, pdf.sRGB_to_pdf(span['color'])))
     removals.append(region)
     return True
@@ -197,6 +215,13 @@ def replace_matches(data, payload):
     return apply_edits(data, edits)
 
 
+def render_page(page, clip=None):
+    bounds = clip if clip is not None else page.rect
+    scale = min(2.5 if clip is not None else 1.5, 1500 / max(bounds.width, bounds.height))
+    image = page.get_pixmap(matrix=pdf.Matrix(scale, scale), clip=clip)
+    return base64.b64encode(image.tobytes()).decode()
+
+
 def recognize_page(data, number, language):
     if language not in {'por', 'eng', 'por+eng'}:
         raise ValueError('Selecione um idioma disponível.')
@@ -208,7 +233,58 @@ def recognize_page(data, number, language):
         page = doc[number]
         dpi = max(1, min(300, int(72 * 4200 / max(page.rect.width, page.rect.height))))
         recognized = page.get_textpage_ocr(language=language, dpi=dpi, full=True, tessdata=str(TESSDATA))
-        return page.get_text(textpage=recognized, sort=True).strip()
+        text = page.get_text(textpage=recognized, sort=True).strip()
+        native = [pdf.Rect(line['bbox']) for block in page.get_text('dict', flags=0)['blocks']
+                  for line in block.get('lines', [])]
+        scanned = [pdf.Rect(image['bbox']) for image in page.get_image_info()] if not page.rotation else []
+        lines = [(pdf.Rect(line['bbox']), ''.join(span['text'] for span in line['spans']))
+                 for block in page.get_text('dict', textpage=recognized, sort=True)['blocks']
+                 for line in block.get('lines', []) if line['dir'] == (1.0, 0.0)]
+        editable = []
+        editable_page = bool(doc.permissions & pdf.PDF_PERM_MODIFY)
+        obstacles = native + [a.rect for a in page.annots()] + [w.rect for w in page.widgets()]
+        for index, (box, value) in enumerate(lines):
+            region = box + (-0.75, -0.75, 0.75, 0.75)
+            if (editable_page and value.strip() and region in page.rect and any(region in image for image in scanned)
+                    and not any(region.intersects(other) for other in obstacles)
+                    and not any(j != index and region.intersects(other) for j, (other, _) in enumerate(lines))):
+                editable.append({'text': value, 'box': list(region)})
+        return text, editable
+
+
+def preview_scan_edit(data, number, line, value):
+    if value == line['text']:
+        raise ValueError('Digite um texto diferente para gerar a prévia.')
+    if len(value) > 500 or any(ord(c) < 32 or ord(c) == 127 for c in value):
+        raise ValueError('Digite apenas uma linha de até 500 caracteres.')
+    with pdf.open(stream=data, filetype='pdf') as doc:
+        page = doc[number]
+        if any(a.type[0] == pdf.PDF_ANNOT_REDACT for a in page.annots()):
+            raise ValueError('A página tem marcações de redação pendentes.')
+        region = pdf.Rect(line['box'])
+        context = (region + (-18, -14, 18, 14)) & page.rect
+        before = render_page(page, context)
+        sample = page.get_pixmap(matrix=pdf.Matrix(2, 2), clip=region, alpha=False)
+        edge = [sample.pixel(x, y) for x in (0, sample.width - 1) for y in (0, sample.height - 1)]
+        fill = tuple(sorted(color[i] for color in edge)[2] / 255 for i in range(3))
+        font = pdf.Font(fontname='helv')
+        try:
+            value.encode('cp1252')
+        except UnicodeEncodeError as error:
+            raise ValueError('A fonte usada na imagem não suporta algum caractere digitado.') from error
+        if any(not font.has_glyph(ord(c)) for c in value):
+            raise ValueError('A fonte usada na imagem não suporta algum caractere digitado.')
+        size = min((region.height - 1.5) / (font.ascender - font.descender),
+                   (region.width - 1.5) / max(font.text_length(value, fontsize=1), 0.01))
+        if value and size < 5:
+            raise ValueError('O novo texto não cabe no trecho escaneado.')
+        page.add_redact_annot(region, fill=fill, cross_out=False)
+        page.apply_redactions(images=2, graphics=0, text=1)
+        if value:
+            color = (1, 1, 1) if sum(fill) / 3 < 0.45 else (0, 0, 0)
+            point = (region.x0 + 0.75, region.y0 + (region.height + size * (font.ascender + font.descender)) / 2)
+            page.insert_text(point, value, fontsize=size, fontname='helv', color=color)
+        return doc.tobytes(garbage=4, deflate=True), before, render_page(page, context)
 
 
 class Editor(BaseHTTPRequestHandler):
@@ -217,6 +293,8 @@ class Editor(BaseHTTPRequestHandler):
     previous = None
     filename = 'documento.pdf'
     signature_fields = False
+    ocr_lines = None
+    scan_preview = None
 
     def send(self, body, kind='application/json', status=200, filename=None):
         self.send_response(status)
@@ -254,8 +332,7 @@ class Editor(BaseHTTPRequestHandler):
                 number = int(parse_qs(path.query)['n'][0])
                 with pdf.open(stream=self.data, filetype='pdf') as doc:
                     page = doc[number]
-                    scale = min(1.5, 1500 / max(page.rect.width, page.rect.height))
-                    image = page.get_pixmap(matrix=pdf.Matrix(scale, scale))
+                    image = render_page(page)
                     regions = []
                     for span in spans(page):
                         rect = pdf.Rect(span['bbox']) * page.rotation_matrix
@@ -263,7 +340,7 @@ class Editor(BaseHTTPRequestHandler):
                         regions.append([span['text'], x0 / page.rect.width, y0 / page.rect.height,
                                         (x1-x0) / page.rect.width, (y1-y0) / page.rect.height,
                                         span['font'], span['size']])
-                    self.result(dict(image=base64.b64encode(image.tobytes()).decode(), regions=regions,
+                    self.result(dict(image=image, regions=regions,
                                      count=len(doc), name=self.filename, undo=self.previous is not None,
                                      signatureFields=self.signature_fields))
             else:
@@ -312,13 +389,36 @@ class Editor(BaseHTTPRequestHandler):
                     state.previous, state.data = self.data, updated
             elif self.path == '/ocr' and self.data:
                 options = json.loads(body)
-                self.result(dict(text=recognize_page(self.data, options['page'], options['language'])))
+                number = options['page']
+                text, lines = recognize_page(self.data, number, options['language'])
+                state.ocr_lines = (self.data, number, lines)
+                state.scan_preview = None
+                self.result(dict(text=text, lines=[line['text'] for line in lines]))
                 return
+            elif self.path == '/ocr-preview' and self.ocr_lines:
+                edit = json.loads(body)
+                original, number, lines = self.ocr_lines
+                if original is not self.data or number != edit['page'] or not 0 <= edit['index'] < len(lines):
+                    raise ValueError('Reconheça o texto da página novamente.')
+                state.scan_preview = None
+                updated, before, after = preview_scan_edit(original, number, lines[edit['index']], edit['text'])
+                token = token_urlsafe(24)
+                state.scan_preview = (original, updated, token)
+                self.result(dict(before=before, after=after, token=token))
+                return
+            elif self.path == '/ocr-apply' and self.scan_preview:
+                original, updated, token = self.scan_preview
+                if original is not self.data or json.loads(body)['token'] != token:
+                    raise ValueError('O PDF mudou. Gere uma nova prévia.')
+                state.previous, state.data = original, updated
+                state.ocr_lines = state.scan_preview = None
             elif self.path == '/undo' and self.previous:
                 state.data, state.previous = self.previous, None
             else:
                 self.send_error(404)
                 return
+            if self.path in {'/open', '/edit', '/replace', '/undo'}:
+                state.ocr_lines = state.scan_preview = None
             self.result(dict(ok=True))
         except Exception as error:
             self.result(dict(error=str(error)), 400)

@@ -1,6 +1,6 @@
 # Editor de PDF Local
 
-Edite texto selecionável, pesquise e substitua trechos em várias páginas e baixe uma cópia do PDF. O OCR reconhece texto em páginas escaneadas em português e inglês para pesquisa e cópia. Os documentos são processados no computador onde o editor é executado.
+Edite texto selecionável, pesquise e substitua trechos em várias páginas e baixe uma cópia do PDF. O OCR reconhece texto em páginas escaneadas em português e inglês para pesquisa, cópia e edição de trechos com prévia. Os documentos são processados no computador onde o editor é executado.
 
 ## Baixar para Windows
 
@@ -21,8 +21,8 @@ powershell -NoProfile -ExecutionPolicy RemoteSigned -File .\instalar-ocr.ps1
 
 O editor abre no navegador. Mantenha o terminal aberto enquanto estiver usando. Se quiser abrir manualmente, use `http://127.0.0.1:65212/`.
 
-- O OCR é feito por página. O texto reconhecido pode ser pesquisado e copiado.
-- A fonte usada para substituir um trecho pode diferir da original.
+- Para editar uma linha escaneada, abra **Reconhecer texto (OCR)**, selecione o trecho e gere uma prévia. A edição modifica a área da imagem com uma fonte aproximada.
+- A edição de texto selecionável mantém a fonte e o tamanho quando podem ser reutilizados. Se o texto novo precisar de mais largura, o editor só avança pelo espaço livre na mesma linha.
 - Salvar uma cópia editada de um PDF assinado pode invalidar a assinatura digital da cópia.
 
 ## Licença

@@ -4,7 +4,9 @@ Edite texto selecionável, pesquise e substitua trechos em várias páginas e ba
 
 ## Baixar para Windows
 
-Na [versão de teste v0.1.0](https://github.com/iasupremaia9-jpg/editor-pdf-local/releases/tag/v0.1.0), baixe **Editor.de.PDF.exe** em **Assets** e abra o arquivo pelo Explorador do Windows. O aplicativo abre o editor no navegador e inclui o OCR.
+Baixe **Editor-de-PDF-Windows-x64.exe** na [versão mais recente](https://github.com/iasupremaia9-jpg/editor-pdf-local/releases/latest) e abra pelo Explorador. A versão desktop abre em uma janela própria.
+
+A partir da v0.2.0, use **Verificar atualizações** dentro do aplicativo. Se houver uma nova versão oficial, salve o PDF em edição e clique em **Atualizar e reiniciar**. O aplicativo verifica o download e substitui o executável no mesmo caminho.
 
 ## Executar no Windows com Python
 

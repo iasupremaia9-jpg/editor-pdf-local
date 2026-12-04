@@ -215,9 +215,13 @@ def replace_matches(data, payload):
     return apply_edits(data, edits)
 
 
-def render_page(page, clip=None):
+def render_page(page, clip=None, width=1800):
     bounds = clip if clip is not None else page.rect
-    scale = min(2.5 if clip is not None else 1.5, 1500 / max(bounds.width, bounds.height))
+    if clip is not None:
+        scale = min(2.5, 1500 / max(bounds.width, bounds.height))
+    else:
+        scale = min(width / bounds.width, 4400 / max(bounds.width, bounds.height),
+                    (12_000_000 / (bounds.width * bounds.height)) ** 0.5)
     image = page.get_pixmap(matrix=pdf.Matrix(scale, scale), clip=clip)
     return base64.b64encode(image.tobytes()).decode()
 
@@ -329,10 +333,12 @@ class Editor(BaseHTTPRequestHandler):
                 name = Path(self.filename).stem + ' - editado.pdf'
                 self.send(self.data, 'application/pdf', filename=name if self.previous else self.filename)
             elif path.path == '/page' and self.data:
-                number = int(parse_qs(path.query)['n'][0])
+                query = parse_qs(path.query)
+                number = int(query['n'][0])
+                width = max(640, min(4400, int(query.get('width', ['1800'])[0])))
                 with pdf.open(stream=self.data, filetype='pdf') as doc:
                     page = doc[number]
-                    image = render_page(page)
+                    image = render_page(page, width=width)
                     regions = []
                     for span in spans(page):
                         rect = pdf.Rect(span['bbox']) * page.rotation_matrix
@@ -340,7 +346,7 @@ class Editor(BaseHTTPRequestHandler):
                         regions.append([span['text'], x0 / page.rect.width, y0 / page.rect.height,
                                         (x1-x0) / page.rect.width, (y1-y0) / page.rect.height,
                                         span['font'], span['size']])
-                    self.result(dict(image=image, regions=regions,
+                    self.result(dict(image=image, regions=regions, pageWidth=page.rect.width, pageHeight=page.rect.height,
                                      count=len(doc), name=self.filename, undo=self.previous is not None,
                                      signatureFields=self.signature_fields))
             else:

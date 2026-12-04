@@ -16,6 +16,7 @@ import webbrowser
 
 ROOT = Path(__file__).resolve().parent
 TESSDATA = ROOT / 'tessdata'
+ROBOTO_REGULAR = ROOT / 'fonts' / 'Roboto-Regular.ttf'
 EDITOR_PORT = 65212
 sys.path.insert(0, str(ROOT / 'dependencias'))
 import pymupdf as pdf
@@ -85,14 +86,20 @@ def original_font(page, name, value):
             _, _, _, buffer = page.parent.extract_font(xref)
             if buffer:
                 buffers.add(buffer)
+    embedded = None
     if len(buffers) == 1:
         try:
-            font = pdf.Font(fontbuffer=next(iter(buffers)))
-            if any(not font.has_glyph(ord(c)) for c in value):
-                font = restore_font_mapping(page, font, name)
-            return font, None
+            embedded = pdf.Font(fontbuffer=next(iter(buffers)))
+            if any(not embedded.has_glyph(ord(c)) for c in value):
+                embedded = restore_font_mapping(page, embedded, name)
+            if all(embedded.has_glyph(ord(c)) for c in value):
+                return embedded, None
         except (RuntimeError, ValueError):
             pass
+    if key == 'roboto' and ROBOTO_REGULAR.is_file():
+        return pdf.Font(fontfile=str(ROBOTO_REGULAR)), None
+    if embedded is not None:
+        return embedded, None
     if not buffers:
         standard = next((font for font in pdf.Base14_fontdict.values()
                          if font_key(font) == key), None)

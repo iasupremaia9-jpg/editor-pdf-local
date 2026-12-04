@@ -16,6 +16,7 @@ Com o Python 3.12 instalado, baixe o código em **Code → Download ZIP**, extra
 py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 powershell -NoProfile -ExecutionPolicy RemoteSigned -File .\instalar-ocr.ps1
+powershell -NoProfile -ExecutionPolicy RemoteSigned -File .\instalar-fontes.ps1
 .\.venv\Scripts\python.exe editor.py
 ```
 
@@ -24,7 +25,7 @@ Use o controle **Zoom da página** para ampliar a visualização com uma prévia
 O editor abre no navegador. Mantenha o terminal aberto enquanto estiver usando. Se quiser abrir manualmente, use `http://127.0.0.1:65212/`.
 
 - Para editar uma linha escaneada, abra **Reconhecer texto (OCR)**, selecione o trecho e gere uma prévia. A edição modifica a área da imagem com uma fonte aproximada.
-- A edição de texto selecionável mantém a fonte e o tamanho quando podem ser reutilizados. Se o texto novo precisar de mais largura, o editor só avança pelo espaço livre na mesma linha.
+- A edição de texto selecionável mantém a fonte e o tamanho quando podem ser reutilizados. Quando a Roboto Regular do PDF não está disponível, o editor usa a cópia oficial que acompanha o aplicativo. Se o texto novo precisar de mais largura, o editor só avança pelo espaço livre na mesma linha.
 - Salvar uma cópia editada de um PDF assinado pode invalidar a assinatura digital da cópia.
 
 ## Licença

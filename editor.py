@@ -2,6 +2,7 @@ import base64
 import json
 from collections import defaultdict
 from hashlib import sha256
+from io import BytesIO
 import re
 from pathlib import Path
 import sys
@@ -30,6 +31,75 @@ def spans(page):
     return result
 
 
+def font_key(name):
+    key = re.sub(r'[^a-z0-9]', '', re.sub(r'^[A-Z]{6}\+', '', name).lower())
+    return key.removesuffix('regular')
+
+
+def restore_font_mapping(page, font, name):
+    try:
+        from fontTools.ttLib import TTFont, newTable
+        from fontTools.ttLib.tables._c_m_a_p import CmapSubtable
+    except ImportError:
+        return font
+
+    glyphs = defaultdict(set)
+    for trace in page.get_texttrace():
+        if font_key(trace['font']) == font_key(name):
+            for codepoint, glyph, *_ in trace['chars']:
+                if 0 < codepoint <= 0x10ffff and glyph > 0:
+                    glyphs[codepoint].add(glyph)
+    if not glyphs:
+        return font
+    try:
+        with TTFont(BytesIO(font.buffer)) as original:
+            names = original.getGlyphOrder()
+            mapping = dict(original.getBestCmap() or {})
+            for codepoint, indices in glyphs.items():
+                if len(indices) == 1 and not font.has_glyph(codepoint):
+                    glyph = next(iter(indices))
+                    if glyph < len(names):
+                        mapping[codepoint] = names[glyph]
+            if not mapping:
+                return font
+            table = CmapSubtable.newSubtable(12)
+            table.platformID, table.platEncID, table.language = 3, 10, 0
+            table.cmap = mapping
+            original['cmap'] = newTable('cmap')
+            original['cmap'].tableVersion = 0
+            original['cmap'].tables = [table]
+            data = BytesIO()
+            original.save(data)
+        return pdf.Font(fontbuffer=data.getvalue())
+    except Exception:
+        # The original may use a font format that cannot be read as OpenType.
+        return font
+
+
+def original_font(page, name, value):
+    key = font_key(name)
+    buffers = set()
+    for xref, _, _, base_name, *_ in page.get_fonts():
+        if xref and font_key(base_name) == key:
+            _, _, _, buffer = page.parent.extract_font(xref)
+            if buffer:
+                buffers.add(buffer)
+    if len(buffers) == 1:
+        try:
+            font = pdf.Font(fontbuffer=next(iter(buffers)))
+            if any(not font.has_glyph(ord(c)) for c in value):
+                font = restore_font_mapping(page, font, name)
+            return font, None
+        except (RuntimeError, ValueError):
+            pass
+    if not buffers:
+        standard = next((font for font in pdf.Base14_fontdict.values()
+                         if font_key(font) == key), None)
+        if standard and standard not in {'Symbol', 'ZapfDingbats'}:
+            return pdf.Font(fontname=standard), standard
+    raise ValueError(f'Não foi possível reutilizar a fonte original ({name}).')
+
+
 def replace_span(page, items, index, value, removals, insertions):
     span = items[index]
     if value == span['text']:
@@ -42,21 +112,21 @@ def replace_span(page, items, index, value, removals, insertions):
     region = pdf.Rect(box.x0 + .001, box.y0 + .001, box.x1 - .001, box.y1 - .001)
     if region.is_empty or any(i != index and region.intersects(pdf.Rect(s['bbox'])) for i, s in enumerate(items)):
         raise ValueError('Há trechos sobrepostos. A alteração foi cancelada.')
-    bold, italic = bool(span['flags'] & 16), bool(span['flags'] & 2)
-    fonts = ('cour', 'coit', 'cobo', 'cobi') if span['flags'] & 8 else (
-        ('tiro', 'tiit', 'tibo', 'tibi') if span['flags'] & 4 else ('helv', 'heit', 'hebo', 'hebi'))
-    font = pdf.Font(fontname=fonts[2 * bold + italic])
-    if any(not font.has_glyph(ord(c)) for c in value):
-        raise ValueError('Há caracteres indisponíveis na fonte de substituição.')
-    size = span['size']
-    width = font.text_length(value, fontsize=size)
-    if width > box.width:
-        size *= box.width / width
-    if value and size < min(6, span['size']):
-        raise ValueError('O novo texto é longo demais para o espaço disponível.')
-    removals.append(region)
     if value:
-        insertions.append((span['origin'], value, size, font, pdf.sRGB_to_pdf(span['color'])))
+        font, standard = original_font(page, span['font'], value)
+        missing = ''.join(dict.fromkeys(c for c in value if not font.has_glyph(ord(c))))
+        if missing:
+            raise ValueError(f'A fonte original ({span["font"]}) não tem estes caracteres: {missing}')
+        if standard:
+            try:
+                value.encode('cp1252')
+            except UnicodeEncodeError as error:
+                raise ValueError(f'O texto contém caracteres incompatíveis com {standard} neste PDF.') from error
+        size = span['size']
+        if font.text_length(value, fontsize=size) > box.width + 0.25:
+            raise ValueError('O novo texto não cabe no trecho com o tamanho original da fonte.')
+        insertions.append((span['origin'], value, size, font, standard, pdf.sRGB_to_pdf(span['color'])))
+    removals.append(region)
     return True
 
 
@@ -80,9 +150,11 @@ def apply_edits(data, edits):
                 for region in removals:
                     page.add_redact_annot(region, fill=False, cross_out=False)
                 page.apply_redactions(images=0, graphics=0, text=0)
-            for origin, value, size, font, color in insertions:
-                name = 'Editor' + font.name.replace('-', '')
-                page.insert_font(fontname=name, fontbuffer=font.buffer)
+            for origin, value, size, font, standard, color in insertions:
+                name = standard
+                if name is None:
+                    name = 'EditorFont' + sha256(font.buffer).hexdigest()[:24]
+                    page.insert_font(fontname=name, fontbuffer=font.buffer)
                 page.insert_text(origin, value, fontsize=size, fontname=name, color=color)
         return doc.tobytes(garbage=4, deflate=True) if changed else data
 
@@ -90,7 +162,7 @@ def apply_edits(data, edits):
 def find_matches(data, term):
     if not term.strip() or len(term) > 300:
         raise ValueError('Digite um termo de busca de até 300 caracteres.')
-    pattern = re.compile(re.escape(term), re.IGNORECASE)
+    pattern = re.compile(''.join('[ \u00a0]' if c in ' \u00a0' else re.escape(c) for c in term), re.IGNORECASE)
     with pdf.open(stream=data, filetype='pdf') as doc:
         for number, page in enumerate(doc):
             for index, span in enumerate(spans(page)):
@@ -189,7 +261,8 @@ class Editor(BaseHTTPRequestHandler):
                         rect = pdf.Rect(span['bbox']) * page.rotation_matrix
                         x0, y0, x1, y1 = rect
                         regions.append([span['text'], x0 / page.rect.width, y0 / page.rect.height,
-                                        (x1-x0) / page.rect.width, (y1-y0) / page.rect.height])
+                                        (x1-x0) / page.rect.width, (y1-y0) / page.rect.height,
+                                        span['font'], span['size']])
                     self.result(dict(image=base64.b64encode(image.tobytes()).decode(), regions=regions,
                                      count=len(doc), name=self.filename, undo=self.previous is not None,
                                      signatureFields=self.signature_fields))

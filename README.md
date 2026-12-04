@@ -20,6 +20,8 @@ powershell -NoProfile -ExecutionPolicy RemoteSigned -File .\instalar-fontes.ps1
 .\.venv\Scripts\python.exe editor.py
 ```
 
+A barra de ferramentas agrupa navegação e zoom de um lado e edição, busca e OCR do outro. Use **Salvar cópia** no topo para exportar o PDF.
+
 Use o controle **Zoom da página** para ampliar a visualização com uma prévia em maior resolução. O PDF baixado sem edições mantém o conteúdo do arquivo original.
 
 O editor abre no navegador. Mantenha o terminal aberto enquanto estiver usando. Se quiser abrir manualmente, use `http://127.0.0.1:65212/`.

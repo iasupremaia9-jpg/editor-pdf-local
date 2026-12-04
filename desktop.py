@@ -2,6 +2,7 @@
 
 import ctypes
 from http.server import ThreadingHTTPServer
+import os
 import sys
 from threading import Thread
 from urllib.error import HTTPError
@@ -12,7 +13,6 @@ import updater
 class UpdateControls:
     def __init__(self):
         self.available = None
-        self.window = None
 
     def check_update(self):
         self.available = None
@@ -34,8 +34,9 @@ class UpdateControls:
             updater.stage_release(self.available)
         except Exception as error:
             return {'error': str(error)}
-        self.window.destroy()
-        return {}
+        # The verified updater is running. Exit without waiting for the webview
+        # callback to return, so the helper can replace the executable.
+        os._exit(0)
 
 
 def main():
@@ -59,7 +60,7 @@ def main():
             server_thread.start()
             try:
                 controls = UpdateControls() if getattr(sys, 'frozen', False) else None
-                window = webview.create_window(
+                webview.create_window(
                     f'Editor de PDF {updater.VERSION}',
                     f'http://127.0.0.1:{server.server_port}/',
                     width=1100,
@@ -67,8 +68,6 @@ def main():
                     min_size=(540, 480),
                     js_api=controls,
                 )
-                if controls:
-                    controls.window = window
                 webview.start(gui='edgechromium')
             finally:
                 server.shutdown()

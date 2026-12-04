@@ -1,1 +1,2 @@
 PyMuPDF==2.2
+fonttools==4.69.1

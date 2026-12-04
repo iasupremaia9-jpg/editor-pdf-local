@@ -34,6 +34,7 @@ nav{display:flex;align-items:center;justify-content:space-between;gap:10px 18px;
 #empty h2{font-size:clamp(22px,4vw,32px);line-height:1.15;letter-spacing:-.025em}
 #empty p{margin:12px auto 20px;max-width:37ch;color:var(--quiet)}
 #empty button{padding:10px 20px}
+#draftActions{display:flex;justify-content:center;flex-wrap:wrap;gap:8px;margin-top:16px}
 #sheetViewport{overflow-x:auto;border-radius:10px;padding:0 0 6px}
 .sheet{position:relative;margin:auto;background:white;box-shadow:0 5px 24px #18314a22}
 #preview{position:absolute;inset:0;width:100%;height:100%}
@@ -64,7 +65,7 @@ input[type=text]{width:100%;font:inherit;padding:10px;border:1px solid #8293a4;b
 <input id="file" type="file" accept=".pdf,application/pdf" hidden>
 </header>
 <main>
-<section id="empty"><div class="empty-mark" aria-hidden="true">PDF</div><h2>Abra um PDF para começar</h2><p>Edite texto, localize trechos ou reconheça texto em páginas escaneadas.</p><button type="button" id="openStart" class="primary">Abrir PDF</button></section>
+<section id="empty"><div class="empty-mark" aria-hidden="true">PDF</div><h2>Abra um PDF para começar</h2><p>Edite texto, localize trechos ou reconheça texto em páginas escaneadas.</p><button type="button" id="openStart" class="primary">Abrir PDF</button><div id="draftActions" hidden><button type="button" id="recoverDraft">Recuperar edição</button><button type="button" id="discardDraft">Descartar rascunho</button></div></section>
 <nav id="nav" aria-label="Ferramentas do documento" hidden>
 <div class="toolbar-group" role="group" aria-label="Página e zoom">
 <button id="back" class="page-step" aria-label="Página anterior">←</button><span id="position"></span><button id="next" class="page-step" aria-label="Próxima página">→</button>
@@ -133,6 +134,13 @@ input[type=text]{width:100%;font:inherit;padding:10px;border:1px solid #8293a4;b
 <p id="updateReminder" hidden>Salve suas alterações antes de atualizar. O editor vai fechar e abrir novamente.</p>
 <div class="actions"><button id="updateClose">Fechar</button><button id="updateApply" class="primary" hidden>Atualizar e reiniciar</button></div>
 </dialog>
+<dialog id="draftDialog" aria-labelledby="draftTitle">
+<form method="dialog">
+<h2 id="draftTitle">Descartar rascunho?</h2>
+<p id="draftMessage"></p>
+<div class="actions"><button value="cancelar" autofocus>Cancelar</button><button class="primary" value="descartar">Descartar</button></div>
+</form>
+</dialog>
 <script>
 const $ = id => document.getElementById(id)
 let page = 0, selected = 0, busy = false
@@ -142,7 +150,11 @@ let scanToken = null
 async function request(path, options) {
   const response = await fetch(path, options)
   const data = await response.json()
-  if (!response.ok) throw new Error(data.error || 'Falha ao processar o PDF.')
+  if (!response.ok) {
+    const error = new Error(data.error || 'Falha ao processar o PDF.')
+    error.draftConflict = data.draftConflict
+    throw error
+  }
   return data
 }
 async function show(number, message = '') {
@@ -176,6 +188,7 @@ async function show(number, message = '') {
   $('back').disabled = number === 0
   $('next').disabled = number + 1 === data.count
   $('undo').disabled = !data.undo
+  $('undo').textContent = data.undoCount ? 'Desfazer (' + data.undoCount + ')' : 'Desfazer'
   $('signature').hidden = !data.signatureFields
   $('empty').hidden = true
   for (const id of ['sheetViewport', 'nav', 'open', 'download']) $(id).hidden = false
@@ -193,13 +206,46 @@ async function run(task, errorTarget = 'status') {
 }
 $('open').onclick = () => { if (!busy) $('file').click() }
 $('openStart').onclick = $('open').onclick
+function confirmDraft(message) {
+  const dialog = $('draftDialog')
+  $('draftMessage').textContent = message
+  dialog.returnValue = ''
+  return new Promise(resolve => {
+    dialog.addEventListener('close', () => resolve(dialog.returnValue === 'descartar'), {once:true})
+    dialog.showModal()
+  })
+}
+request('/draft').then(data => { $('draftActions').hidden = !data.available }).catch(error => {
+  $('status').textContent = error.message
+})
+$('recoverDraft').onclick = () => run(async () => {
+  await request('/draft-recover', {method:'POST',body:''})
+  await show(0, 'Rascunho recuperado. Use Salvar cópia para exportar.')
+})
+$('discardDraft').onclick = () => run(async () => {
+  if (!await confirmDraft('A edição guardada neste computador será descartada.')) return
+  await request('/draft-discard', {method:'POST',body:''})
+  $('draftActions').hidden = true
+  $('status').textContent = 'Rascunho descartado.'
+})
 $('file').onchange = () => run(async () => {
   const file = $('file').files[0]
   $('file').value = ''
   if (!file) return
   if (file.size > 100 * 1024 * 1024) throw new Error('O limite por arquivo é de 100 MB.')
   $('status').textContent = 'Abrindo PDF…'
-  await request('/open', {method: 'POST', body: file, headers: {'X-Filename': '?name=' + encodeURIComponent(file.name)}})
+  const options = {method: 'POST', body: file, headers: {'X-Filename': '?name=' + encodeURIComponent(file.name)}}
+  try {
+    await request('/open', options)
+  } catch (error) {
+    if (!error.draftConflict) throw error
+    if (!await confirmDraft('Abrir outro PDF descarta a edição guardada. Para mantê-la, cancele e salve uma cópia antes.')) {
+      $('status').textContent = 'O rascunho continua disponível.'
+      return
+    }
+    options.headers['X-Discard-Draft'] = '1'
+    await request('/open', options)
+  }
   $('zoom').value = '100'
   await show(0)
 })

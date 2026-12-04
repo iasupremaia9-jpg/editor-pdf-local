@@ -48,9 +48,12 @@ def main():
             Thread(target=updater.clean_stage, args=(sys.argv[2],), daemon=True).start()
 
         import webview
+        from drafts import DraftStore
         from editor import Editor
 
         class DesktopEditor(Editor):
+            draft_store = DraftStore.for_executable(sys.executable if getattr(sys, 'frozen', False) else __file__)
+
             def log_message(self, format, *args):
                 pass
 

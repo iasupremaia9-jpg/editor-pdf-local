@@ -301,11 +301,34 @@ def preview_scan_edit(data, number, line, value):
 class Editor(BaseHTTPRequestHandler):
     lock = Lock()
     data = None
-    previous = None
+    original = None
+    history = ()
+    draft_store = None
     filename = 'documento.pdf'
     signature_fields = False
     ocr_lines = None
     scan_preview = None
+
+    @classmethod
+    def change_document(cls, data, history):
+        if cls.draft_store:
+            if data == cls.original:
+                cls.draft_store.discard()
+            else:
+                cls.draft_store.save(data, cls.filename, cls.signature_fields)
+        cls.data, cls.history = data, history
+        cls.ocr_lines = cls.scan_preview = None
+
+    @classmethod
+    def record_change(cls, updated):
+        if updated == cls.data:
+            return
+        history = (*cls.history, cls.data)[-10:]
+        total = sum(map(len, history))
+        while len(history) > 1 and total > 150 * 1024 * 1024:
+            total -= len(history[0])
+            history = history[1:]
+        cls.change_document(updated, history)
 
     def send(self, body, kind='application/json', status=200, filename=None):
         self.send_response(status)
@@ -336,9 +359,11 @@ class Editor(BaseHTTPRequestHandler):
                 self.send((ROOT / 'editor.html').read_bytes(), 'text/html; charset=utf-8')
             elif path.path == '/editor-health':
                 self.send(b'editor-pdf-ocr', 'text/plain')
+            elif path.path == '/draft':
+                self.result(dict(available=bool(self.draft_store and self.draft_store.path.is_file())))
             elif path.path == '/download' and self.data:
                 name = Path(self.filename).stem + ' - editado.pdf'
-                self.send(self.data, 'application/pdf', filename=name if self.previous else self.filename)
+                self.send(self.data, 'application/pdf', filename=name if self.data != self.original else self.filename)
             elif path.path == '/page' and self.data:
                 query = parse_qs(path.query)
                 number = int(query['n'][0])
@@ -354,7 +379,8 @@ class Editor(BaseHTTPRequestHandler):
                                         (x1-x0) / page.rect.width, (y1-y0) / page.rect.height,
                                         span['font'], span['size']])
                     self.result(dict(image=image, regions=regions, pageWidth=page.rect.width, pageHeight=page.rect.height,
-                                     count=len(doc), name=self.filename, undo=self.previous is not None,
+                                     count=len(doc), name=self.filename, undo=bool(self.history),
+                                     undoCount=len(self.history), dirty=self.data != self.original,
                                      signatureFields=self.signature_fields))
             else:
                 self.send_error(404)
@@ -384,22 +410,37 @@ class Editor(BaseHTTPRequestHandler):
                         field.field_type == pdf.PDF_WIDGET_TYPE_SIGNATURE
                         for page in doc for field in page.widgets()
                     )
-                state.data, state.previous = body, None
+                if self.draft_store and self.draft_store.path.is_file():
+                    if self.headers.get('X-Discard-Draft') != '1':
+                        self.result(dict(error='Já existe um rascunho local.', draftConflict=True), 409)
+                        return
+                    self.draft_store.discard()
+                state.data = state.original = body
+                state.history = ()
                 state.signature_fields = signature_fields
                 state.filename = parse_qs(urlsplit(self.headers.get('X-Filename', '?')).query).get('name', ['documento.pdf'])[0]
+            elif self.path == '/draft-recover' and self.draft_store:
+                if self.data is not None:
+                    raise ValueError('Feche o documento atual antes de recuperar um rascunho.')
+                data, name, signature_fields = self.draft_store.load()
+                with pdf.open(stream=data, filetype='pdf') as doc:
+                    if not doc.is_pdf or doc.needs_pass or not len(doc):
+                        raise ValueError('O rascunho local está incompleto.')
+                state.data, state.original, state.history = data, None, ()
+                state.filename, state.signature_fields = name, signature_fields
+            elif self.path == '/draft-discard' and self.draft_store and self.data is None:
+                self.draft_store.discard()
             elif self.path == '/edit' and self.data:
                 edit = json.loads(body)
                 updated = apply_edits(self.data, {edit['page']: {edit['index']: edit['text']}})
-                if updated != self.data:
-                    state.previous, state.data = self.data, updated
+                state.record_change(updated)
             elif self.path == '/search' and self.data:
                 term = json.loads(body)['term']
                 self.result(dict(matches=search(self.data, term), version=sha256(self.data).hexdigest()))
                 return
             elif self.path == '/replace' and self.data:
                 updated = replace_matches(self.data, json.loads(body))
-                if updated != self.data:
-                    state.previous, state.data = self.data, updated
+                state.record_change(updated)
             elif self.path == '/ocr' and self.data:
                 options = json.loads(body)
                 number = options['page']
@@ -423,10 +464,9 @@ class Editor(BaseHTTPRequestHandler):
                 original, updated, token = self.scan_preview
                 if original is not self.data or json.loads(body)['token'] != token:
                     raise ValueError('O PDF mudou. Gere uma nova prévia.')
-                state.previous, state.data = original, updated
-                state.ocr_lines = state.scan_preview = None
-            elif self.path == '/undo' and self.previous:
-                state.data, state.previous = self.previous, None
+                state.record_change(updated)
+            elif self.path == '/undo' and self.history:
+                state.change_document(self.history[-1], self.history[:-1])
             else:
                 self.send_error(404)
                 return

@@ -8,6 +8,10 @@ Baixe **Editor-de-PDF-Windows-x64.exe** na [versão mais recente](https://github
 
 A partir da v0.2.0, use **Verificar atualizações** dentro do aplicativo. Se houver uma nova versão oficial, salve o PDF em edição e clique em **Atualizar e reiniciar**. O aplicativo verifica o download e substitui o executável no mesmo caminho.
 
+### Recuperação de edições
+
+A partir da v0.5.0, o aplicativo para Windows guarda um rascunho local do último PDF editado nas pastas do perfil do Windows. Se o editor fechar, use **Recuperar edição** na tela inicial. O botão **Desfazer** guarda até 10 etapas durante a sessão, sujeito ao tamanho do documento. Exporte o PDF em **Salvar cópia**. O rascunho pode ser descartado na tela inicial.
+
 ## Executar no Windows com Python
 
 Com o Python 3.12 instalado, baixe o código em **Code → Download ZIP**, extraia a pasta e abra o PowerShell nessa pasta.

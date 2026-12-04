@@ -19,6 +19,8 @@ powershell -NoProfile -ExecutionPolicy RemoteSigned -File .\instalar-ocr.ps1
 .\.venv\Scripts\python.exe editor.py
 ```
 
+Use o controle **Zoom da página** para ampliar a visualização com uma prévia em maior resolução. O PDF baixado sem edições mantém o conteúdo do arquivo original.
+
 O editor abre no navegador. Mantenha o terminal aberto enquanto estiver usando. Se quiser abrir manualmente, use `http://127.0.0.1:65212/`.
 
 - Para editar uma linha escaneada, abra **Reconhecer texto (OCR)**, selecione o trecho e gere uma prévia. A edição modifica a área da imagem com uma fonte aproximada.

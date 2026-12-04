@@ -9,7 +9,11 @@ header{background:#122c3e;color:white;padding:20px max(20px,calc((100vw - 1040px
 h1{font-size:22px;margin:0 auto 0 0} button,a{font:inherit;border:0;border-radius:8px;padding:9px 13px;cursor:pointer}
 .primary{background:#00695e;color:white;text-decoration:none} header button{background:white;color:#122c3e}
 main{max-width:860px;margin:auto;padding:18px} nav{display:flex;gap:10px;align-items:center;justify-content:center;flex-wrap:wrap}
-#status{text-align:center;min-height:24px;overflow-wrap:anywhere} .sheet{position:relative;margin:auto;width:fit-content;max-width:100%;box-shadow:0 4px 22px #142e4026}
+#status{text-align:center;min-height:24px;overflow-wrap:anywhere}
+#sheetViewport{overflow-x:auto}
+.sheet{position:relative;margin:auto;background:white}
+#preview{position:absolute;inset:0;width:100%;height:100%}
+#zoom{font:inherit;padding:8px;border:1px solid #708090;border-radius:8px;color:inherit;background:white}
 img{display:block;max-width:100%;height:auto} .region{position:absolute;padding:0;border-radius:2px;background:transparent}
 .region:hover,.region:focus-visible{background:#18a99738;outline:2px solid #00695e}
 dialog{border:0;border-radius:14px;width:min(490px,calc(100vw - 32px));padding:24px;color:inherit}
@@ -32,13 +36,16 @@ input[type=text]{width:100%;font:inherit;padding:10px;border:1px solid #708090;b
 <main>
 <nav id="nav" hidden>
 <button id="back" aria-label="Página anterior">←</button><span id="position"></span><button id="next" aria-label="Próxima página">→</button>
+<select id="zoom" aria-label="Zoom da página">
+<option value="100">Ajustar à largura</option><option value="125">125%</option><option value="150">150%</option><option value="200">200%</option><option value="250">250%</option>
+</select>
 <button id="undo">Desfazer última edição</button>
 <button id="findOpen">Pesquisar e substituir</button>
 <button id="ocrOpen">Reconhecer texto (OCR)</button>
 </nav>
 <p id="status" role="status">Abra um PDF com texto selecionável para começar.</p>
 <p id="signature" role="status" hidden>Este PDF contém campos de assinatura digital. Editar e baixar uma cópia pode invalidar assinaturas existentes. O arquivo original é preservado.</p>
-<div class="sheet" id="sheet" hidden><img id="preview" alt="Prévia da página do PDF"></div>
+<div id="sheetViewport" hidden><div class="sheet" id="sheet"><img id="preview" alt="Prévia da página do PDF"></div></div>
 </main>
 <dialog id="dialog"><form id="form">
 <h2>Editar trecho</h2><label for="replacement">Texto da página</label><input id="replacement" type="text" autocomplete="off">
@@ -105,9 +112,14 @@ async function request(path, options) {
   return data
 }
 async function show(number, message = '') {
-  const data = await request('/page?n=' + number)
+  const zoom = Number($('zoom').value)
+  const width = Math.ceil(Math.max(document.querySelector('main').clientWidth - 36, 824)
+    * zoom / 100 * Math.max(2, window.devicePixelRatio || 1))
+  const data = await request('/page?n=' + number + '&width=' + width)
   page = number
   $('sheet').querySelectorAll('button').forEach(button => button.remove())
+  $('sheet').style.width = zoom + '%'
+  $('sheet').style.aspectRatio = data.pageWidth + ' / ' + data.pageHeight
   $('preview').src = 'data:image/png;base64,' + data.image
   data.regions.forEach(([value, x, y, width, height, font, size], index) => {
     const button = document.createElement('button')
@@ -131,7 +143,7 @@ async function show(number, message = '') {
   $('next').disabled = number + 1 === data.count
   $('undo').disabled = !data.undo
   $('signature').hidden = !data.signatureFields
-  for (const id of ['sheet', 'nav', 'download']) $(id).hidden = false
+  for (const id of ['sheetViewport', 'nav', 'download']) $(id).hidden = false
   const hint = data.regions.length ? 'Clique no texto da página para editar.' : 'Nenhum trecho editável. Use Reconhecer texto (OCR) para ler uma página escaneada.'
   $('status').textContent = [data.name, message || hint].join(' · ')
 }
@@ -139,9 +151,10 @@ async function run(task, errorTarget = 'status') {
   if (busy) return
   busy = true
   $('apply').disabled = true
+  $('zoom').disabled = true
   try { await task() }
   catch (error) { $(errorTarget).textContent = error.message }
-  finally { busy = false; $('apply').disabled = false }
+  finally { busy = false; $('apply').disabled = false; $('zoom').disabled = false }
 }
 $('open').onclick = () => { if (!busy) $('file').click() }
 $('file').onchange = () => run(async () => {
@@ -151,10 +164,12 @@ $('file').onchange = () => run(async () => {
   if (file.size > 100 * 1024 * 1024) throw new Error('O limite por arquivo é de 100 MB.')
   $('status').textContent = 'Abrindo PDF…'
   await request('/open', {method: 'POST', body: file, headers: {'X-Filename': '?name=' + encodeURIComponent(file.name)}})
+  $('zoom').value = '100'
   await show(0)
 })
 $('back').onclick = () => run(() => show(page - 1))
 $('next').onclick = () => run(() => show(page + 1))
+$('zoom').onchange = () => run(() => show(page))
 $('undo').onclick = () => run(async () => {
   await request('/undo', {method: 'POST', body: ''})
   await show(page, 'Última edição desfeita.')

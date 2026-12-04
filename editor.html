@@ -4,21 +4,47 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Editor de PDF</title>
 <style>
-*{box-sizing:border-box} body{margin:0;background:#eef1f4;color:#162738;font:16px system-ui,sans-serif}
-header{background:#122c3e;color:white;padding:20px max(20px,calc((100vw - 1040px)/2));display:flex;gap:16px;align-items:center;flex-wrap:wrap}
-h1{font-size:22px;margin:0 auto 0 0} button,a{font:inherit;border:0;border-radius:8px;padding:9px 13px;cursor:pointer}
-.primary{background:#00695e;color:white;text-decoration:none} header button{background:white;color:#122c3e}
-main{max-width:860px;margin:auto;padding:18px} nav{display:flex;gap:10px;align-items:center;justify-content:center;flex-wrap:wrap}
-#status{text-align:center;min-height:24px;overflow-wrap:anywhere}
-#sheetViewport{overflow-x:auto}
-.sheet{position:relative;margin:auto;background:white}
+:root{color-scheme:light;--ink:#182539;--quiet:#506174;--surface:#fff;--canvas:#edf2f6;--line:#d7e0e9;--accent:#00695e;--accent-dark:#00534b}
+*{box-sizing:border-box}
+body{margin:0;background:var(--canvas);color:var(--ink);font:15px/1.5 "Segoe UI",system-ui,sans-serif}
+header{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:14px;padding:15px clamp(16px,4vw,42px);background:#112638;color:white}
+.brand,.header-actions,.toolbar-group{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.brand{gap:12px}
+.brand-mark,.empty-mark{display:grid;place-items:center;border-radius:10px;background:#d5f4ed;color:#084f47;font-weight:800;line-height:1}
+.brand-mark{width:40px;height:40px;font-size:12px}
+h1{font-size:20px;line-height:1.2;margin:0}
+button,a.primary,select{font:inherit;border:1px solid var(--line);border-radius:8px;padding:8px 12px}
+button,a.primary{cursor:pointer}
+button,select{color:var(--ink);background:var(--surface)}
+button:not(:disabled):hover{background:#e8f0f4}
+button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid #128675;outline-offset:3px}
+a.primary,button.primary{background:var(--accent);border-color:var(--accent);color:white;text-decoration:none;font-weight:650}
+a.primary:hover,button.primary:not(:disabled):hover{background:var(--accent-dark)}
+.header-actions button{background:transparent;border-color:#6d8192;color:white}
+.header-actions button:not(:disabled):hover{background:#263e50}
+main{max-width:1180px;margin:auto;padding:18px clamp(14px,3vw,32px) 32px}
+nav{display:flex;align-items:center;justify-content:space-between;gap:10px 18px;flex-wrap:wrap;padding:9px 12px;border:1px solid var(--line);border-radius:12px;background:var(--surface)}
+.toolbar-group{gap:6px}
+.page-step{min-width:38px;padding-inline:8px}
+#position{padding-inline:6px;white-space:nowrap;font-variant-numeric:tabular-nums;color:var(--quiet)}
+#status{margin:12px 0;color:var(--quiet);min-height:22px;overflow-wrap:anywhere}
+#signature{padding:10px 12px;border:1px solid #e6ca87;border-radius:8px;background:#fff4d4;color:#604713}
+#empty{max-width:620px;margin:clamp(24px,10vh,112px) auto 0;padding:clamp(24px,6vw,56px);border:1px solid var(--line);border-radius:22px;background:var(--surface);text-align:center;box-shadow:0 14px 38px #18314a14}
+.empty-mark{margin:0 auto 20px;width:62px;height:70px;border-radius:12px 20px 12px 12px;font-size:18px}
+#empty h2{font-size:clamp(22px,4vw,32px);line-height:1.15;letter-spacing:-.025em}
+#empty p{margin:12px auto 20px;max-width:37ch;color:var(--quiet)}
+#empty button{padding:10px 20px}
+#sheetViewport{overflow-x:auto;border-radius:10px;padding:0 0 6px}
+.sheet{position:relative;margin:auto;background:white;box-shadow:0 5px 24px #18314a22}
 #preview{position:absolute;inset:0;width:100%;height:100%}
-#zoom{font:inherit;padding:8px;border:1px solid #708090;border-radius:8px;color:inherit;background:white}
+#zoom{padding-inline:9px}
 img{display:block;max-width:100%;height:auto} .region{position:absolute;padding:0;border-radius:2px;background:transparent}
 .region:hover,.region:focus-visible{background:#18a99738;outline:2px solid #00695e}
-dialog{border:0;border-radius:14px;width:min(490px,calc(100vw - 32px));padding:24px;color:inherit}
-dialog::backdrop{background:#10273399} dialog form{display:grid;gap:14px} h2{margin:0}
-input[type=text]{width:100%;font:inherit;padding:10px;border:1px solid #708090;border-radius:6px}
+dialog{border:1px solid var(--line);border-radius:16px;width:min(510px,calc(100vw - 28px));padding:24px;color:inherit;box-shadow:0 18px 56px #10273335}
+dialog::backdrop{background:#10273399} dialog form{display:grid;gap:10px} h2{margin:0;line-height:1.25}
+dialog label{font-weight:600} dialog small{color:var(--quiet)}
+input[type=text]{width:100%;font:inherit;padding:10px;border:1px solid #8293a4;border-radius:8px}
+[role=alert]:not(:empty){border-radius:8px;background:#fff0ec;color:#8d2c22;padding:9px 12px}
 .actions{display:flex;gap:8px;justify-content:end} button:disabled{opacity:.45;cursor:default} [hidden]{display:none!important}
 #findDialog{width:min(680px,calc(100vw - 32px));max-height:90vh}
 #matches{max-height:38vh;overflow:auto;display:grid;gap:8px}
@@ -30,20 +56,28 @@ input[type=text]{width:100%;font:inherit;padding:10px;border:1px solid #708090;b
 #scanEditor{display:grid;gap:8px;margin-top:12px}
 #scanPreview{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;max-height:48vh;overflow:auto}
 #scanPreview figure{margin:0} #scanPreview img{width:100%} #scanPreview figcaption{margin-bottom:4px}
-@media(max-width:520px){#scanPreview{grid-template-columns:1fr}}
+@media(max-width:570px){#scanPreview{grid-template-columns:1fr}.toolbar-group{width:100%}.header-actions{gap:6px}}
 </style>
-<header><h1>Editor de PDF</h1><button id="open">Abrir PDF</button><input id="file" type="file" accept=".pdf,application/pdf" hidden><a id="download" class="primary" href="/download" hidden>Baixar cópia</a><button id="updateOpen" hidden>Verificar atualizações</button></header>
+<header>
+<div class="brand"><span class="brand-mark" aria-hidden="true">PDF</span><h1>Editor de PDF</h1></div>
+<div class="header-actions"><button id="updateOpen" hidden>Verificar atualizações</button><button id="open" hidden>Abrir outro PDF</button><a id="download" class="primary" href="/download" hidden>Salvar cópia</a></div>
+<input id="file" type="file" accept=".pdf,application/pdf" hidden>
+</header>
 <main>
-<nav id="nav" hidden>
-<button id="back" aria-label="Página anterior">←</button><span id="position"></span><button id="next" aria-label="Próxima página">→</button>
+<section id="empty"><div class="empty-mark" aria-hidden="true">PDF</div><h2>Abra um PDF para começar</h2><p>Edite texto, localize trechos ou reconheça texto em páginas escaneadas.</p><button type="button" id="openStart" class="primary">Abrir PDF</button></section>
+<nav id="nav" aria-label="Ferramentas do documento" hidden>
+<div class="toolbar-group" role="group" aria-label="Página e zoom">
+<button id="back" class="page-step" aria-label="Página anterior">←</button><span id="position"></span><button id="next" class="page-step" aria-label="Próxima página">→</button>
 <select id="zoom" aria-label="Zoom da página">
 <option value="100">Ajustar à largura</option><option value="125">125%</option><option value="150">150%</option><option value="200">200%</option><option value="250">250%</option>
 </select>
+</div><div class="toolbar-group" role="group" aria-label="Edição">
 <button id="undo">Desfazer última edição</button>
 <button id="findOpen">Pesquisar e substituir</button>
 <button id="ocrOpen">Reconhecer texto (OCR)</button>
+</div>
 </nav>
-<p id="status" role="status">Abra um PDF com texto selecionável para começar.</p>
+<p id="status" role="status"></p>
 <p id="signature" role="status" hidden>Este PDF contém campos de assinatura digital. Editar e baixar uma cópia pode invalidar assinaturas existentes. O arquivo original é preservado.</p>
 <div id="sheetViewport" hidden><div class="sheet" id="sheet"><img id="preview" alt="Prévia da página do PDF"></div></div>
 </main>
@@ -113,7 +147,7 @@ async function request(path, options) {
 }
 async function show(number, message = '') {
   const zoom = Number($('zoom').value)
-  const width = Math.ceil(Math.max(document.querySelector('main').clientWidth - 36, 824)
+  const width = Math.ceil(Math.max($('sheetViewport').clientWidth, document.querySelector('main').clientWidth - 64, 824)
     * zoom / 100 * Math.max(2, window.devicePixelRatio || 1))
   const data = await request('/page?n=' + number + '&width=' + width)
   page = number
@@ -143,7 +177,8 @@ async function show(number, message = '') {
   $('next').disabled = number + 1 === data.count
   $('undo').disabled = !data.undo
   $('signature').hidden = !data.signatureFields
-  for (const id of ['sheetViewport', 'nav', 'download']) $(id).hidden = false
+  $('empty').hidden = true
+  for (const id of ['sheetViewport', 'nav', 'open', 'download']) $(id).hidden = false
   const hint = data.regions.length ? 'Clique no texto da página para editar.' : 'Nenhum trecho editável. Use Reconhecer texto (OCR) para ler uma página escaneada.'
   $('status').textContent = [data.name, message || hint].join(' · ')
 }
@@ -157,6 +192,7 @@ async function run(task, errorTarget = 'status') {
   finally { busy = false; $('apply').disabled = false; $('zoom').disabled = false }
 }
 $('open').onclick = () => { if (!busy) $('file').click() }
+$('openStart').onclick = $('open').onclick
 $('file').onchange = () => run(async () => {
   const file = $('file').files[0]
   $('file').value = ''

@@ -12,7 +12,7 @@ import tempfile
 import time
 from urllib.request import Request, urlopen
 
-VERSION = '0.3.2'
+VERSION = '0.3.3'
 REPOSITORY = 'iasupremaia9-jpg/editor-pdf-local'
 ASSET = 'Editor-de-PDF-Windows-x64.exe'
 RELEASES = f'https://api.github.com/repos/{REPOSITORY}/releases/latest'

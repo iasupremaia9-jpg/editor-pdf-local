@@ -23,6 +23,10 @@ input[type=text]{width:100%;font:inherit;padding:10px;border:1px solid #708090;b
 #ocrDialog{width:min(680px,calc(100vw - 32px));max-height:90vh}
 #ocrText{max-height:38vh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;background:#eef1f4;padding:12px;border-radius:8px;margin:0}
 #ocrText mark{background:#f7dfa0}
+#scanEditor{display:grid;gap:8px;margin-top:12px}
+#scanPreview{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;max-height:48vh;overflow:auto}
+#scanPreview figure{margin:0} #scanPreview img{width:100%} #scanPreview figcaption{margin-bottom:4px}
+@media(max-width:520px){#scanPreview{grid-template-columns:1fr}}
 </style>
 <header><h1>Editor de PDF</h1><button id="open">Abrir PDF</button><input id="file" type="file" accept=".pdf,application/pdf" hidden><a id="download" class="primary" href="/download" hidden>Baixar cópia</a><button id="updateOpen" hidden>Verificar atualizações</button></header>
 <main>
@@ -65,6 +69,20 @@ input[type=text]{width:100%;font:inherit;padding:10px;border:1px solid #708090;b
 <input id="ocrQuery" type="text" autocomplete="off">
 <div id="ocrCount" role="status"></div>
 <div id="ocrText" tabindex="0" aria-label="Texto reconhecido"></div>
+<div id="scanEditor" hidden>
+<label for="scanLine">Trecho escaneado para editar</label>
+<select id="scanLine"></select>
+<label for="scanReplacement">Novo texto</label>
+<input id="scanReplacement" type="text" autocomplete="off" maxlength="500">
+<small>A edição substitui a área na imagem com uma fonte aproximada. Confira a prévia antes de aplicar.</small>
+<button type="button" id="scanPreviewRun">Gerar prévia</button>
+<div id="scanStatus" role="status"></div>
+<div id="scanPreview" hidden>
+<figure><figcaption>Antes</figcaption><img id="scanBefore" alt="Área antes da alteração"></figure>
+<figure><figcaption>Depois</figcaption><img id="scanAfter" alt="Área com a alteração proposta"></figure>
+</div>
+<button type="button" id="scanApply" class="primary" hidden>Aplicar alteração na imagem</button>
+</div>
 </div>
 <div class="actions"><button type="button" id="ocrClose">Fechar</button><button type="button" id="ocrCopy" class="primary" disabled>Copiar texto</button></div>
 </form></dialog>
@@ -79,6 +97,7 @@ const $ = id => document.getElementById(id)
 let page = 0, selected = 0, busy = false
 let searchResult = null
 let recognizedText = ''
+let scanToken = null
 async function request(path, options) {
   const response = await fetch(path, options)
   const data = await response.json()
@@ -273,6 +292,8 @@ $('ocrOpen').onclick = () => {
   $('ocrResults').hidden = true
   $('ocrCopy').disabled = true
   $('ocrQuery').value = ''
+  resetScanPreview()
+  $('scanEditor').hidden = true
   $('ocrDialog').showModal()
 }
 $('ocrClose').onclick = () => { if (!busy) $('ocrDialog').close() }
@@ -288,9 +309,15 @@ $('ocrForm').onsubmit = event => {
     try {
       const data = await request('/ocr', {method: 'POST', body: JSON.stringify({page, language: $('ocrLanguage').value})})
       recognizedText = data.text
-      $('ocrStatus').textContent = recognizedText ? 'Revise o texto reconhecido antes de copiar.' : 'Nenhum texto reconhecido nesta página.'
+      $('ocrStatus').textContent = !recognizedText ? 'Nenhum texto reconhecido nesta página.'
+        : data.lines.length ? 'Escolha um trecho da imagem para editar ou copie o texto reconhecido.'
+        : 'O texto reconhecido está disponível para pesquisa e cópia. Nenhum trecho da imagem pôde ser editado nesta página.'
       $('ocrResults').hidden = !recognizedText
       $('ocrCopy').disabled = !recognizedText
+      $('scanLine').replaceChildren(...data.lines.map((line, index) => new Option(line, index)))
+      $('scanEditor').hidden = !data.lines.length
+      $('scanReplacement').value = data.lines[0] || ''
+      resetScanPreview()
       showOcrText()
     } finally {
       $('ocrRun').disabled = false
@@ -309,6 +336,42 @@ $('ocrCopy').onclick = async () => {
     $('ocrStatus').textContent = 'Texto selecionado. Pressione Ctrl+C para copiar.'
   }
 }
+function resetScanPreview() {
+  scanToken = null
+  $('scanApply').hidden = true
+  $('scanPreview').hidden = true
+  $('scanStatus').textContent = ''
+}
+$('scanLine').onchange = () => {
+  $('scanReplacement').value = $('scanLine').selectedOptions[0].text
+  resetScanPreview()
+}
+$('scanReplacement').oninput = resetScanPreview
+$('scanReplacement').onkeydown = event => {
+  if (event.key === 'Enter' && !event.isComposing) {
+    event.preventDefault()
+    $('scanPreviewRun').click()
+  }
+}
+$('scanPreviewRun').onclick = () => run(async () => {
+  resetScanPreview()
+  const selection = $('scanLine').value
+  const value = $('scanReplacement').value
+  $('scanStatus').textContent = 'Gerando prévia…'
+  const result = await request('/ocr-preview', {method: 'POST', body: JSON.stringify({page, index: Number(selection), text: value})})
+  if (selection !== $('scanLine').value || value !== $('scanReplacement').value) return
+  scanToken = result.token
+  $('scanBefore').src = 'data:image/png;base64,' + result.before
+  $('scanAfter').src = 'data:image/png;base64,' + result.after
+  $('scanPreview').hidden = false
+  $('scanApply').hidden = false
+  $('scanStatus').textContent = 'Confira o trecho antes e depois.'
+}, 'scanStatus')
+$('scanApply').onclick = () => run(async () => {
+  await request('/ocr-apply', {method: 'POST', body: JSON.stringify({token: scanToken})})
+  await show(page, 'Trecho escaneado atualizado. Baixe a cópia para salvar.')
+  $('ocrDialog').close()
+}, 'scanStatus')
 window.addEventListener('pywebviewready', () => {
   $('updateOpen').hidden = typeof window.pywebview?.api.check_update !== 'function'
 })
